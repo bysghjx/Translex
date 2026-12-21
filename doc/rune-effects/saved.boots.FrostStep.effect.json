@@ -1,0 +1,80 @@
+{
+  "format": "translex:effect/1",
+  "name": "FrostStep",
+  "slot": "boots",
+  "duration": 8,
+  "emitters": [
+    {
+      "shape": "ring",
+      "particle": "minecraft:dust_color_transition",
+      "color": "#D4FCFF",
+      "toColor": "#4695F2",
+      "scale": 0.5,
+      "offset": [0.14, 0.045, -0.12],
+      "radius": 0.13,
+      "count": 7,
+      "end": 1
+    },
+    {
+      "shape": "ring",
+      "particle": "minecraft:dust_color_transition",
+      "color": "#D4FCFF",
+      "toColor": "#4695F2",
+      "scale": 0.5,
+      "offset": [-0.14, 0.045, -0.12],
+      "radius": 0.13,
+      "count": 7,
+      "start": 4,
+      "end": 5
+    },
+    {
+      "shape": "line",
+      "particle": "minecraft:dust",
+      "color": "#91E8FF",
+      "scale": 0.4,
+      "offset": [0.05, 0.046, 0.14],
+      "angle": -90,
+      "radius": 0.24,
+      "height": 0.07,
+      "count": 4,
+      "end": 1
+    },
+    {
+      "shape": "line",
+      "particle": "minecraft:dust",
+      "color": "#91E8FF",
+      "scale": 0.4,
+      "offset": [0.05, 0.046, -0.14],
+      "angle": -90,
+      "radius": 0.24,
+      "height": 0.07,
+      "count": 4,
+      "start": 4,
+      "end": 5
+    },
+    {
+      "shape": "point",
+      "particle": "minecraft:snowflake",
+      "offset": [0.16, 0.12, -0.24],
+      "velocity": [0.014, 0.026, -0.018],
+      "start": 1,
+      "end": 2
+    },
+    {
+      "shape": "point",
+      "particle": "minecraft:snowflake",
+      "offset": [-0.16, 0.12, -0.24],
+      "velocity": [-0.014, 0.026, -0.018],
+      "start": 5,
+      "end": 6
+    },
+    {
+      "shape": "point",
+      "particle": "minecraft:end_rod",
+      "offset": [0, 0.095, -0.34],
+      "velocity": [0, 0.014, -0.008],
+      "start": 2,
+      "every": 4
+    }
+  ]
+}

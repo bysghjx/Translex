@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "top.iencand.translex.runelab.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["RuneLabGateMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

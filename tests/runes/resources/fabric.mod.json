@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "translex_rune_lab",
+  "version": "1.0.0",
+  "name": "Translex Rune Lab",
+  "environment": "client",
+  "mixins": ["translex-rune-lab.mixins.json"],
+  "entrypoints": {
+    "fabric-client-gametest": ["top.iencand.translex.runelab.RuneGameTest"]
+  },
+  "depends": {
+    "translex": "*",
+    "fabric-client-gametest-api-v1": "*"
+  }
+}

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Translex · 符文性能对比</title>
+<style>
+:root{color-scheme:dark;--base:#10171c;--muted:#9fb2bc;--line:#2d414c;--mint:#89efbe;--old:#7794ac}
+*{box-sizing:border-box}body{margin:0;background:var(--base);color:#eff6f8;font:15px/1.7 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1000px;margin:auto;padding:36px 34px 56px}header,.line,.pair,.options{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{font:600 13px/1.5 monospace;letter-spacing:1px;color:var(--mint);padding-bottom:16px;border-bottom:1px solid var(--line)}
+header span:last-child,small,p,summary{color:var(--muted)}h1{font-size:clamp(30px,5vw,45px);line-height:1.3;margin:30px 0 10px;letter-spacing:-1px}
+h2{font-size:20px;margin:0}p{margin:6px 0 14px}strong{color:var(--mint)}.result{border-left:3px solid var(--mint);padding:8px 16px;background:#152a28;margin:20px 0 28px}
+nav{display:flex;gap:4px;background:#0c1217;border:1px solid var(--line);border-radius:10px;padding:4px}
+button{font:inherit;font-size:14px;padding:5px 14px;cursor:pointer;border-radius:6px;border:none;background:none;color:#b7c9d2}button[aria-pressed=true]{background:#25473f;color:#b6ffd8}button:hover{color:white}
+section{padding:22px 0 10px;border-top:1px solid var(--line);margin-top:18px}.row{display:grid;grid-template-columns:175px 1fr 110px;align-items:center;gap:14px;padding:16px 0;border-bottom:1px solid #24313a}
+.row:last-child{border:none}.row small{display:block}.bars{display:grid;gap:5px}.bar{display:grid;grid-template-columns:45px 1fr 97px;gap:10px;align-items:center;color:var(--muted);font-size:13px}.track{background:#23303a;border-radius:3px;overflow:hidden}
+.track i{display:block;height:9px;background:var(--old)}.bar:last-child,.down{color:var(--mint)}.bar:last-child i{background:var(--mint)}.bar span,.delta{text-align:right}.delta{font-size:15px;font-weight:600}
+table{width:100%;text-align:right;border-collapse:collapse;white-space:nowrap;font-size:13px}td,th{padding:7px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}
+summary{cursor:pointer}details{margin:20px 0}code{overflow-wrap:anywhere;color:#c0dfed}footer{border-top:1px solid var(--line);padding-top:15px;color:var(--muted);font-size:13px}
+@media(max-width:650px){main{padding:24px 18px}header{font-size:11px}.row{grid-template-columns:1fr auto;gap:7px}.bars{grid-column:1/-1;grid-row:2}.row small{display:inline;margin-left:9px}.bar{grid-template-columns:42px 1fr 89px}.delta{font-size:14px}button{padding:5px 12px}}
+</style></head><body>
+<main>
+<header><span>TRANSLEX / RUNES</span><span>FABRIC 26.3 · 本地对照测试</span></header>
+<h1>四层符文，画面参数保持一致</h1>
+<p>雪花、冰翼、孔雀尾羽和立体落花同时开启。使用相同的移动轨迹，对照优化前后的客户端。</p>
+<div class="result">每轮 @@ticks@@ 刻，共 <strong>@@particles@@ 个粒子</strong>，最后一帧 <strong>@@models@@ 个模型绘制项</strong>。各轮粒子类型、位置、速度、粉尘颜色与模型姿态的校验值相同。</div>
+<div class="options"><h2>每次操作的开销</h2><nav id="units" aria-label="比较指标"><button aria-pressed="true">耗时</button><button aria-pressed="false">临时分配</button></nav></div>
+<p id="hint"></p>
+<div id="local"></div>
+<section><div class="line"><h2>多人场景</h2><nav id="players" aria-label="附近模拟玩家数量"><button aria-pressed="false">仅自己</button><button aria-pressed="false">32 人</button><button aria-pressed="true">96 人</button></nav></div>
+<p>人数为额外模拟的玩家，每人穿戴三件带符文的护甲并持弓。同一批粒子包在两版中的屏蔽决定一致。</p><div id="crowd"></div></section>
+<details><summary>各轮原始数值与测量方法</summary>
+<div style="overflow:auto"><table><thead id="head"></thead><tbody id="raw"></tbody></table></div>
+<p>两版各启动 @@n@@ 次独立客户端。每个场景预热 4 轮，测 9 轮，先取单次启动的中位数，再取多次启动的中位数。每行横条以该行的最大值为准。</p>
+<p>本地模拟使用真实发射逻辑，截取交给原版前的参数。模型测量保留所有绘制项，试衣间模拟 480 个粒子。录制计时包含主线程采样，另由后台处理文件编码。筛选测试每批 512 包，逐包对照结果。内存分配量由 JVM 线程计数器提供，编译预热和系统负载会带来波动。</p>
+<p>本地参数校验值为 <code>@@digest@@</code>。在项目根目录用以下命令复测。</p>
+<code>.\gradlew.bat -PruneLab=true -PruneRelease=true -PruneGallery=perf runClientGameTest</code>
+</details>
+<footer>这里测量模组各段逻辑的开销。显卡绘制、原版粒子更新、其他模组和联网负载都会影响游戏帧率。测试结果无法直接换算成 FPS。</footer>
+</main>
+<script>
+const data=@@data@@, n=@@n@@;
+const byId=id=>document.getElementById(id);
+const local=[['local','四层本地模拟','每游戏刻'],['models','模型准备','每帧'],['preview','试衣间粒子','每帧'],['capture','录制渐变粒子','每包']];
+const crowd=[['mixed','混合粒子筛选','每包'],['stripe','彩虹条带筛选','每包'],['unrelated','无关战斗粒子','每包'],['tick','穿戴者与本地更新','每游戏刻']];
+let unit=0, size=96;
+function median(a){a=a.slice().sort((x,y)=>x-y);return (a[Math.floor(a.length/2)]+a[Math.floor((a.length-1)/2)])/2}
+function fmt(v){return v<0?'不可用':unit?v.toLocaleString('zh-CN',{maximumFractionDigits:2})+' B':v>=1000?(v/1000).toFixed(3)+' μs':v.toFixed(1)+' ns'}
+function row(name,desc,values){
+ const a=median(values.slice(0,n)),b=median(values.slice(n)),max=Math.max(a,b,.00001);
+ const bars=[a,b].map((v,i)=>'<div class="bar">'+(i?'优化后':'优化前')+'<div class="track"><i style="width:'+Math.max(0,v/max*100)+'%"></i></div><span>'+fmt(v)+'</span></div>').join('');
+ const change=a<0||b<0?'未测量':a===b?'持平':a===0?'增加':(a>b?'减少 ':'增加 ')+(100*Math.abs(a-b)/a).toFixed(1)+'%';
+ return '<div class="row"><div>'+name+'<small>'+desc+'</small></div><div class="bars">'+bars+'</div><div class="delta '+(a>b?'down':'')+'">'+change+'</div></div>';
+}
+function render(){
+ byId('hint').textContent=unit?'每次操作在当前线程临时分配的字节数。实际内存占用还受垃圾回收影响。':'显示多次启动的中位耗时。1 微秒等于 1,000 纳秒。';
+ let raw='';
+ for (const [id,items,others] of [['local',local,0],['crowd',crowd,size]]){
+  byId(id).innerHTML=items.map(([key,name,desc])=>{
+    const values=data[key+'_'+others].map(v=>v[unit]);
+    raw+='<tr><td>'+name+'</td>'+values.map(v=>'<td>'+fmt(v)+'</td>').join('')+'</tr>';
+    return row(name,desc,values);
+  }).join('');
+ }
+ byId('head').innerHTML='<tr><th>场景</th>'+Array.from({length:n*2},(_,i)=>'<th>'+(i<n?'前':'后')+' · '+(i%n+1)+'</th>').join('')+'</tr>';
+ byId('raw').innerHTML=raw;
+}
+for (const id of ['players','units']) {
+ const buttons=[...byId(id).querySelectorAll('button')];
+ buttons.forEach((b,i)=>b.addEventListener('click',()=>{
+  buttons.forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+  if(id==='players')size=[0,32,96][i];else unit=i;
+  render();
+ }));
+}
+render();
+</script>
+</body></html>

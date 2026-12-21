@@ -1,0 +1,610 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version "${loom_version}"
+    id 'maven-publish'
+}
+
+version = project.mod_version
+group = project.maven_group
+ext.archivesBaseName = "translex"
+
+base {
+    archivesName = project.archives_base_name
+}
+
+loom {
+    splitEnvironmentSourceSets()
+
+    mods {
+        "translex" {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.client
+        }
+    }
+}
+
+// Keep historical fixtures available to compatibility tests, off the mod classpath.
+def testOnly = ['**/*Test.java', '**/*Demo.java', 'tests/**',
+                '**/translate/model/LineTemplate.java', '**/translate/model/TranslationLibraryBinary.java',
+                '**/translate/provider/TextProvider.java', '**/translate/provider/minecraft/*TextProvider.java']
+sourceSets {
+    client {
+        java {
+            srcDir 'tsp'
+            exclude testOnly
+        }
+    }
+    clientTest {
+        java {
+            srcDirs = ['src/client/java', 'tsp']
+            include testOnly
+        }
+        compileClasspath += sourceSets.client.output + sourceSets.client.compileClasspath
+        runtimeClasspath += sourceSets.client.runtimeClasspath
+    }
+}
+
+fabricApi {
+    configureDataGeneration {
+        client = true
+    }
+}
+
+// Keep the NPC lab off normal client, build and publishing classpaths.
+if (providers.gradleProperty('runeLab').getOrElse('false').toBoolean()) {
+    apply from: 'tests/runes/lab.gradle'
+}
+
+repositories {
+    // Add repositories to retrieve artifacts from in here.
+    // You should only use this when depending on other mods because
+    // Loom adds the essential maven repositories to download Minecraft and libraries from automatically.
+    // See https://docs.gradle.org/current/userguide/declaring_repositories.html
+    // for more information about repositories.
+}
+
+dependencies {
+    // To change the versions see the gradle.properties file
+    minecraft "com.mojang:minecraft:${project.minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+
+    implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+
+    implementation "net.fabricmc:fabric-language-kotlin:${project.fabric_kotlin_version}"
+
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation "com.squareup.okio:okio:3.6.0"
+    implementation "com.google.code.gson:gson:2.10.1"
+    implementation "com.moandjiezana.toml:toml4j:0.7.2"
+
+    include "com.squareup.okhttp3:okhttp:4.12.0"
+    include "com.squareup.okio:okio:3.6.0"
+    include "com.moandjiezana.toml:toml4j:0.7.2"
+}
+
+processResources {
+    inputs.property "version", project.version
+    inputs.property "minecraft_version", project.minecraft_version
+    inputs.property "loader_version", project.loader_version
+    filteringCharset "UTF-8"
+
+    filesMatching("fabric.mod.json") {
+        expand "version": project.version,
+                "minecraft_version": project.minecraft_version,
+                "loader_version": project.loader_version
+    }
+}
+
+def targetJavaVersion = 25
+tasks.withType(JavaCompile).configureEach {
+    // ensure that the encoding is set to UTF-8, no matter what the system default is
+    // this fixes some edge cases with special characters not displaying correctly
+    // see http://yodaconditions.net/blog/fix-for-java-file-encoding-problems-with-gradle.html
+    // If Javadoc is generated, this must be specified in that task too.
+    it.options.encoding = "UTF-8"
+    it.options.release.set(targetJavaVersion)
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(targetJavaVersion)
+    // Loom will automatically attach sourcesJar to a RemapSourcesJar task and to the "build" task
+    // if it is present.
+    // If you remove this line, sources will not be generated.
+    withSourcesJar()
+}
+
+jar {
+    from("LICENSE") {
+        rename { "${it}_${project.archivesBaseName}" }
+    }
+
+    // Guard against test resources accidentally reappearing in the release.
+    exclude 'assets.translex.lang/**'
+    exclude 'tsp/tests/**'
+    exclude '**/*Test.class'
+    exclude '**/*Test$*.class'
+    exclude '**/*Demo.class'
+    exclude '**/*Demo$*.class'
+}
+
+tasks.named("sourcesJar") {
+    // Keep test/demo sources and generated test classes out of the release
+    // source artifact as well as the runtime JAR.
+    exclude '**/tests/**'
+    exclude '**/*Test.java'
+    exclude '**/*Demo.java'
+    exclude '**/*Test.class'
+    exclude '**/*Demo.class'
+}
+
+// 运行 TermDictionary 测试（不启动 Minecraft client）
+task runTermTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.model.TermDictionaryTest'
+    standardInput = System.in
+}
+
+// 运行物品翻译管线回归测试（Validator + Collector，纯 JVM，不起 Minecraft）
+task runItemTests(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.pipeline.ItemPipelineTest'
+    standardInput = System.in
+}
+
+// 运行 StyledText 回归测试
+task runStyledTextTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.model.StyledTextTest'
+    standardInput = System.in
+}
+
+// 运行 SN/TSP/HYBRID 往返测试
+task runFormatRoundTripTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.model.FormatRoundTripTest'
+    standardInput = System.in
+}
+
+// 运行 TranslationFormatRegistry 注册表测试
+task runFormatRegistryTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.model.TranslationFormatRegistryTest'
+    standardInput = System.in
+}
+
+// 运行本地密钥存储回归测试（纯 JVM，不启动 Minecraft client）
+task runLocalSecretStoreTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.config.LocalSecretStoreTest'
+    standardInput = System.in
+}
+
+// 运行平台文本来源适配器回归测试
+task runTextProviderTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.provider.minecraft.TextProviderTest'
+    standardInput = System.in
+}
+
+// 运行 TranslationService 请求/结果边界测试
+task runTranslationServiceTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.TranslationServiceTest'
+    standardInput = System.in
+}
+
+// 配置延迟重载的翻译活动计数测试
+task runTranslationActivityTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.config.TranslationActivityTest'
+    standardInput = System.in
+}
+
+// 请求上下文快照边界测试
+task runTranslationRequestContextTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.TranslationRequestContextTest'
+    standardInput = System.in
+}
+
+// 运行 TranslationParser 纯 JVM 回归测试
+task runTranslationParserTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.TranslationParserTest'
+    standardInput = System.in
+}
+
+// 缓存显示边界回归测试：内部缓存 JSON 不得泄漏到游戏聊天
+task runCacheDisplayBoundaryTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.model.CacheDisplayBoundaryTest'
+    standardInput = System.in
+}
+
+// WebUI Debug 开关与日志历史回归测试（纯 JVM）
+task runWebDebugModeTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.web.WebDebugModeTest'
+    standardInput = System.in
+}
+
+// Screen 控件文本翻译门控回归测试（纯 JVM）
+task runScreenTextGateTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.screen.ScreenTextGateTest'
+    standardInput = System.in
+}
+
+// Large submissions and missing-response retries must remain bounded.
+task runBatchChunkerTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.pipeline.BatchChunkerTest'
+    standardInput = System.in
+}
+
+task runOpenAiProviderTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.provider.OpenAiProviderTest'
+    standardInput = System.in
+}
+
+task runMetricsCollectorTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.web.MetricsCollectorTest'
+    standardInput = System.in
+}
+
+// 书本页面翻译模型与异步会话门控回归测试（纯 JVM）
+task runBookTranslationTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.book.BookTranslationGateTest'
+    standardInput = System.in
+}
+
+// BossBar 翻译去重与标题变更回归测试（纯 JVM）
+task runBossBarTranslationTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.bossbar.BossBarTranslationGateTest'
+    standardInput = System.in
+}
+
+// 实体名称翻译去重与异步旧结果保护测试（纯 JVM）
+task runEntityTranslationTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.entity.EntityTranslationGateTest'
+    standardInput = System.in
+}
+
+// 实体动态数字标签归一化与缓存模板稳定性回归测试（纯 JVM）
+task runEntityDynamicLabelTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.entity.EntityDynamicLabelTest'
+    standardInput = System.in
+}
+
+// 玩家用户名保护策略回归测试（纯 JVM）
+task runEntityNameTranslationPolicyTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.entity.EntityNameTranslationPolicyTest'
+    standardInput = System.in
+}
+
+// Ravengard 纯 JVM gate、动态 Tooltip 归一化和 in-flight 去重测试
+task runRavengardGateTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.ravengard.RavengardGateTest'
+    standardInput = System.in
+}
+
+task runRavengardTooltipPipelineTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.pipeline.RavengardTooltipPipelineTest'
+    standardInput = System.in
+}
+
+// Translex Cloud phase-1 transport and strict schema boundary tests
+task runCloudClientTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.cloud.CloudClientTest'
+    standardInput = System.in
+}
+
+task runCloudMetadataSyncTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.cloud.CloudMetadataSyncTest'
+    standardInput = System.in
+}
+
+task runCloudPresetLibraryTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.cloud.CloudPresetLibraryTest'
+    standardInput = System.in
+}
+
+task runCloudPresetDiskCacheTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.cloud.CloudPresetDiskCacheTest'
+    standardInput = System.in
+}
+
+task runCloudPresetSyncTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.cloud.CloudPresetSyncTest'
+    standardInput = System.in
+}
+
+task runCloudNoticeViewTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.cloud.CloudNoticeViewTest'
+    standardInput = System.in
+}
+
+// 运行全部 model 回归测试
+task runCachePersistenceTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.cache.TranslationCachePersistenceTest'
+    standardInput = System.in
+}
+
+task runCacheSaveSettingsTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.cache.CacheSaveSettingsTest'
+}
+
+task runCacheIdentityTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.cache.TranslationCacheIdentityTest'
+    standardInput = System.in
+}
+
+task runChatCopyTextTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.message.ChatCopyTextTest'
+}
+
+task runChatBehaviorTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.pipeline.ChatBehaviorTest'
+}
+
+task runNpcDialogueTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.pipeline.NpcDialoguePipelineTest'
+}
+
+task runItemTooltipFeedbackTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.listener.ItemTooltipFeedbackTest'
+}
+
+task runSpamHiderTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.spam.SpamHiderTest'
+}
+
+tasks.register('runBatchSchedulingTest', JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.pipeline.BatchSchedulingTest'
+}
+
+tasks.register('runTranslationSchedulerTest', JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.TranslationSchedulerTest'
+}
+
+tasks.register('runFloatingLayoutTest', JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.screen.floating.FloatingLayoutTest'
+}
+
+tasks.register('runRuneFilterTest', JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.rune.RuneFilterTest'
+}
+
+task runAllModelTests {
+    dependsOn 'runRuneFilterTest'
+    dependsOn 'runFloatingLayoutTest'
+    dependsOn 'runTranslationSchedulerTest'
+    dependsOn 'runBatchSchedulingTest'
+    dependsOn 'runSpamHiderTest', 'runLocalSecretStoreTest'
+    dependsOn 'runNpcDialogueTest'
+    dependsOn 'runChatBehaviorTest', 'runChatCopyTextTest'
+    dependsOn 'runItemTooltipFeedbackTest'
+    dependsOn 'runTranslationServiceCancellationTest'
+    dependsOn 'runTranslationRequesterLifecycleTest', 'runTranslexConfigCommandTest'
+    dependsOn 'runTranslationServiceLifecycleTest'
+    dependsOn 'runConfigDraftBoundaryTest'
+    dependsOn 'runSnProtocolCodecTest', 'runSnRenderCompatibilityTest'
+    dependsOn 'runTranslationServiceFailureTest'
+    dependsOn 'runTspProtocolCodecTest', 'runTspRenderCompatibilityTest', 'runCacheDiagnosticsTest'
+    dependsOn 'runTooltipDisplayContextTest', 'runTranslationRequesterExecutorTest', 'runBatchDispatcherBoundaryTest'
+    dependsOn 'runCacheSaveSettingsTest'
+    dependsOn 'runDynamicSessionCacheTest', 'runDynamicLabelFlowTest', 'runLabelWirePlanTest'
+    dependsOn 'runRemainingSourceCacheTest'
+    dependsOn 'runTspIntegrityTest'
+    dependsOn 'runBossBarHealthTest'
+    dependsOn runCacheIdentityTest
+    dependsOn runCachePersistenceTest
+    dependsOn runTermTest, runStyledTextTest, runFormatRoundTripTest, runFormatRegistryTest, runItemTests, runTextProviderTest, runTranslationServiceTest, runTranslationActivityTest, runTranslationRequestContextTest, runTranslationParserTest, runCacheDisplayBoundaryTest, runWebDebugModeTest, runScreenTextGateTest, runBatchChunkerTest, runOpenAiProviderTest, runMetricsCollectorTest, runBookTranslationTest, runBossBarTranslationTest, runEntityTranslationTest, runEntityDynamicLabelTest, runEntityNameTranslationPolicyTest, runRavengardGateTest, runRavengardTooltipPipelineTest, runCloudClientTest, runCloudMetadataSyncTest, runCloudPresetLibraryTest, runCloudPresetDiskCacheTest, runCloudPresetSyncTest, runCloudNoticeViewTest
+}
+
+task runTooltipDisplayContextTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.cache.TooltipDisplayContextTest'
+}
+
+task runTranslationRequesterExecutorTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.TranslationRequesterExecutorTest'
+}
+
+task runBatchDispatcherBoundaryTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.pipeline.BatchDispatcherBoundaryTest'
+}
+
+task runBossBarHealthTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.bossbar.BossBarHealthTest'
+    standardInput = System.in
+}
+
+task runTspProtocolCodecTest(type: JavaExec) {
+    dependsOn 'clientTestClasses'
+    // Exercise this boundary without Minecraft or third-party libraries.
+    classpath = files(sourceSets.client.output.classesDirs, sourceSets.clientTest.output.classesDirs)
+    mainClass = 'top.iencand.translex.client.translate.model.TspProtocolCodecTest'
+}
+
+task runTranslationServiceFailureTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.TranslationServiceFailureTest'
+}
+
+task runTranslationServiceLifecycleTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.TranslationServiceLifecycleTest'
+}
+
+task runTranslationServiceCancellationTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.TranslationServiceCancellationTest'
+}
+
+task runTranslationRequesterLifecycleTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.TranslationRequesterLifecycleTest'
+}
+
+task runTranslexConfigCommandTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.command.TranslexConfigCommandTest'
+}
+
+task runSnProtocolCodecTest(type: JavaExec) {
+    dependsOn 'clientTestClasses'
+    classpath = files(sourceSets.client.output.classesDirs, sourceSets.clientTest.output.classesDirs)
+    mainClass = 'top.iencand.translex.client.translate.model.SnProtocolCodecTest'
+}
+
+task runSnRenderCompatibilityTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.model.SnRenderCompatibilityTest'
+}
+
+task runConfigDraftBoundaryTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.config.ConfigDraftBoundaryTest'
+}
+
+task runTspRenderCompatibilityTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.model.TspRenderCompatibilityTest'
+}
+
+task runCacheDiagnosticsTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.cache.CacheDiagnosticsTest'
+}
+
+task runTspIntegrityTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.model.TspIntegrityTest'
+    standardInput = System.in
+}
+
+task runLabelWirePlanTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.pipeline.LabelWirePlanTest'
+}
+
+task runShaftSessionTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.shaft.ShaftSessionTest'
+}
+runAllModelTests.dependsOn runShaftSessionTest
+
+task runDynamicLabelFlowTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.pipeline.DynamicLabelFlowTest'
+}
+
+task runDynamicSessionCacheTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.screen.DynamicSessionCacheTest'
+}
+
+task runRemainingSourceCacheTest(type: JavaExec) {
+    classpath = sourceSets.clientTest.runtimeClasspath
+    mainClass = 'top.iencand.translex.client.translate.cache.RemainingSourceCacheTest'
+}
+
+// This repository uses executable regressions alongside the client source set.
+// Keep verification in the ordinary build, including clean checkouts without a game instance.
+def tspOffline = ['TspTest', 'TspChecksumLevelTest', 'TspFingerprintTest', 'TspHealthTest',
+                  'TspHybridTest', 'TspHypixelTest', 'TspLoreRoundTripTest', 'TspRecoveryTest', 'TspStatsTest']
+        .collect { testName ->
+            tasks.register("verify${testName}", JavaExec) {
+                classpath = sourceSets.clientTest.runtimeClasspath
+                mainClass = "tsp.tests.${testName}"
+            }
+        }
+tasks.named('check') {
+    dependsOn 'runAllModelTests'
+    dependsOn tspOffline
+}
+
+// Explicit source roots include new helpers regardless of local staging state.
+// Generated instances, credentials, downloaded tools and old binaries are excluded.
+// Ant excludes dotfiles during file-tree traversal, including explicit Git metadata.
+def sourceMetadataDir = layout.buildDirectory.dir('sourceMetadata')
+def prepareSourceMetadata = tasks.register('prepareSourceMetadata') {
+    def filesToInclude = ['.gitignore']
+    inputs.files(filesToInclude)
+    outputs.dir(sourceMetadataDir)
+    doLast {
+        filesToInclude.each { relative ->
+            def target = sourceMetadataDir.get().file(relative.replace('.git', 'meta-git')).asFile
+            target.parentFile.mkdirs()
+            target.bytes = project.file(relative).bytes
+        }
+    }
+}
+
+tasks.register('reviewSources', Zip) {
+    archiveClassifier = 'project'
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    from(prepareSourceMetadata) {
+        include 'meta-gitignore'
+        rename '^meta-git(.*)$', '.git$1'
+    }
+    from(projectDir) {
+        include 'LICENSE', 'README.md', '.github/workflows/*.yml'
+        include 'doc/SKYBLOCK_RUNES.md', 'doc/RUNE_FILTER_2.3.10.md', 'doc/rune-effects/**'
+        include 'build.gradle', 'settings.gradle', 'gradle.properties', 'gradle/wrapper/*', 'gradlew', 'gradlew.bat'
+        include 'src/main/**', 'src/client/**'
+        include 'tsp/*.java', 'tsp/tests/*.java', 'tsp/data/lore.jsonl'
+        include 'tests/web/**', 'tests/runes/**'
+        exclude '**/.translex-local-key', '**/*.class', '**/config/translex/**'
+    }
+}
+
+// configure the maven publication
+publishing {
+    publications {
+        create("mavenJava", MavenPublication) {
+            artifactId = project.archives_base_name
+            from components.java
+        }
+    }
+
+    // See https://docs.gradle.org/current/userguide/publishing_maven.html for information on how to set up publishing.
+    repositories {
+        // Add repositories to publish to here.
+        // Notice: This block does NOT have the same function as the block in the top level.
+        // The repositories here will be used for publishing your artifact, not for
+        // retrieving dependencies.
+    }
+}

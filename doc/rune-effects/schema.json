@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Translex 符文粒子设计 · 第 1 版",
+  "description": "在编辑器中把 *.effect.json 关联到本地这份 Schema。效果文件只接受下列字段，请勿在效果内添加 $schema。运行时要求严格的 UTF-8 JSON，最多 65536 字节，禁止重复键、注释和非有限数值。各层须满足 0 ≤ start < end ≤ duration，同一刻实际触发的各层 count 之和不得超过 72。客户端中多个效果共用这一预算。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "name", "slot", "emitters"],
+  "properties": {
+    "format": {
+      "title": "格式版本",
+      "const": "translex:effect/1"
+    },
+    "name": {
+      "title": "设计名称",
+      "description": "可用中英文等 Unicode 字母、数字、下划线和连字符。手动放入收藏目录时，文件名应为 saved.<slot>.<name>.effect.json。同一部位的名称忽略大小写。",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^[\\p{L}\\p{N}_-]+$",
+      "examples": ["星环", "FrostStep"]
+    },
+    "slot": {
+      "title": "触发部位",
+      "description": "helmet、chest、boots 的锚点都在脚底，靴子随移动触发。bow、axe 使用轨迹采样点，weapon 使用击杀位置，farming 使用采集位置。",
+      "type": "string",
+      "enum": ["helmet", "chest", "boots", "bow", "weapon", "axe", "farming"]
+    },
+    "duration": {
+      "title": "时长（刻）",
+      "description": "通常每秒 20 刻。持续效果按此周期循环，单次事件播放一个周期。",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 400,
+      "default": 40
+    },
+    "emitters": {
+      "title": "粒子发射层",
+      "description": "按数组顺序发射。用 start、end 和 every 让不同层依次出现或同时叠加。",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": { "$ref": "#/$defs/emitter" }
+    }
+  },
+  "if": { "not": { "required": ["duration"] } },
+  "then": {
+    "properties": {
+      "emitters": {
+        "items": {
+          "properties": {
+            "start": { "maximum": 39 },
+            "end": { "maximum": 40, "default": 40 }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "rgb": {
+      "type": "string",
+      "minLength": 7,
+      "maxLength": 7,
+      "pattern": "^#[0-9a-fA-F]{6}$",
+      "examples": ["#70DEFF"]
+    },
+    "emitter": {
+      "title": "一层粒子",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["shape", "particle"],
+      "properties": {
+        "shape": {
+          "title": "发射形状",
+          "description": "point 在同一点发射。ring 在水平圆周上均匀取点。line 从偏移点延伸到相对位置 [radius, height, 0]。helix 绕一圈并升降 height。burst 在球面均匀取点，附加 0.08 的径向速度。",
+          "type": "string",
+          "enum": ["point", "ring", "line", "helix", "burst"]
+        },
+        "particle": {
+          "title": "原版粒子",
+          "description": "只支持枚举中的完整粒子 ID。两种粉尘可指定颜色和大小，其他粒子使用游戏自带的外观。",
+          "type": "string",
+          "enum": [
+            "minecraft:dust", "minecraft:dust_color_transition",
+            "minecraft:end_rod", "minecraft:flame", "minecraft:small_flame",
+            "minecraft:soul_fire_flame", "minecraft:snowflake", "minecraft:heart",
+            "minecraft:cloud", "minecraft:smoke", "minecraft:white_smoke",
+            "minecraft:crit", "minecraft:enchanted_hit", "minecraft:enchant",
+            "minecraft:electric_spark", "minecraft:glow", "minecraft:portal",
+            "minecraft:reverse_portal", "minecraft:witch", "minecraft:happy_villager",
+            "minecraft:cherry_leaves"
+          ]
+        },
+        "color": {
+          "title": "粉尘起始色",
+          "description": "两种粉尘都需要 #RRGGBB 颜色。",
+          "$ref": "#/$defs/rgb"
+        },
+        "toColor": {
+          "title": "粉尘结束色",
+          "description": "仅渐变粉尘需要此项，格式为 #RRGGBB。",
+          "$ref": "#/$defs/rgb"
+        },
+        "scale": {
+          "title": "粉尘大小",
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 4,
+          "default": 1
+        },
+        "space": {
+          "title": "方向参照",
+          "description": "local 跟随传入的水平朝向，偏航角为 0° 时向前是 +Z，90° 时向前是 −X。world 保持世界轴方向。两者都以触发点为原点，都会应用 angle 和 spin。",
+          "type": "string",
+          "enum": ["local", "world"],
+          "default": "local"
+        },
+        "offset": {
+          "title": "位置偏移 [x, y, z]",
+          "description": "相对锚点的偏移量，单位为格。正 Y 向上。旋转前应用。",
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": { "type": "number", "minimum": -8, "maximum": 8 },
+          "default": [0, 0, 0]
+        },
+        "velocity": {
+          "title": "初始速度 [x, y, z]",
+          "description": "每个分量在 −1 到 1 之间。方向与位置一起旋转。实际运动也取决于原版粒子的行为。",
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": { "type": "number", "minimum": -1, "maximum": 1 },
+          "default": [0, 0, 0]
+        },
+        "count": {
+          "title": "每次发射数量",
+          "description": "point 默认为 1，其他形状默认为 8。只在该层触发时扣减预算。",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 72
+        },
+        "radius": {
+          "title": "半径或水平长度（格）",
+          "description": "line 使用此值作为沿 +X 的水平长度。point 不支持该字段。",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 8,
+          "default": 0.5
+        },
+        "height": {
+          "title": "垂直高度差（格）",
+          "description": "仅适用于 line 和 helix，分别默认为 0 和 1。负值向下。",
+          "type": "number",
+          "minimum": -8,
+          "maximum": 8
+        },
+        "angle": {
+          "title": "初始角度（度）",
+          "description": "将整层连同位置偏移和速度绕锚点的 Y 轴旋转。+90° 将 +X 转向 +Z。",
+          "type": "number",
+          "minimum": -3600,
+          "maximum": 3600,
+          "default": 0
+        },
+        "spin": {
+          "title": "旋转速度（度/刻）",
+          "description": "从本层 start 起计算，每刻累积一次，包括跳过发射的刻。",
+          "type": "number",
+          "minimum": -360,
+          "maximum": 360,
+          "default": 0
+        },
+        "start": {
+          "title": "首次发射刻",
+          "description": "从 0 计数，必须小于 end 和 duration。",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 399,
+          "default": 0
+        },
+        "end": {
+          "title": "停止发射刻",
+          "description": "默认等于 duration。到达这一刻时已停止发射。必须大于 start 且不超过 duration。",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 400
+        },
+        "every": {
+          "title": "发射间隔（刻）",
+          "description": "从 start 起每隔指定刻数触发一次。例如 start 为 1、end 为 6、every 为 2 时在第 1、3、5 刻发射。",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 400,
+          "default": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "shape": { "const": "point" } } },
+          "then": { "properties": { "radius": false, "count": { "default": 1 } } },
+          "else": { "properties": { "count": { "default": 8 } } }
+        },
+        {
+          "if": { "properties": { "shape": { "const": "line" } } },
+          "then": { "properties": { "height": { "default": 0 } } },
+          "else": {
+            "if": { "properties": { "shape": { "const": "helix" } } },
+            "then": { "properties": { "height": { "default": 1 } } },
+            "else": { "properties": { "height": false } }
+          }
+        },
+        {
+          "if": { "properties": { "particle": { "const": "minecraft:dust_color_transition" } } },
+          "then": { "required": ["color", "toColor"] },
+          "else": {
+            "if": { "properties": { "particle": { "const": "minecraft:dust" } } },
+            "then": { "required": ["color"], "properties": { "toColor": false } },
+            "else": { "properties": { "color": false, "toColor": false, "scale": false } }
+          }
+        }
+      ]
+    }
+  }
+}
