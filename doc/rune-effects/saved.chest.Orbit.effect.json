@@ -1,0 +1,28 @@
+{
+  "format": "translex:effect/1",
+  "name": "Orbit",
+  "slot": "chest",
+  "duration": 60,
+  "emitters": [
+    {
+      "shape": "ring",
+      "particle": "minecraft:dust_color_transition",
+      "color": "#52F5E5",
+      "toColor": "#967AFF",
+      "scale": 0.7,
+      "offset": [0, 1.15, 0],
+      "radius": 0.72,
+      "count": 8,
+      "spin": 3,
+      "every": 2
+    },
+    {
+      "shape": "point",
+      "particle": "minecraft:end_rod",
+      "offset": [0.72, 1.15, 0],
+      "velocity": [0, 0.012, 0],
+      "spin": 6,
+      "every": 3
+    }
+  ]
+}

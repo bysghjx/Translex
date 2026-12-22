@@ -1,0 +1,94 @@
+// A separate client test mod. No game test classes or simulated server gate enter the release JAR.
+fabricApi {
+    configureTests {
+        createSourceSet = true
+        modId = 'translex_rune_lab'
+        enableGameTests = false
+        enableClientGameTests = true
+        clearRunDirectory = false
+        username = 'RuneLab'
+    }
+}
+
+if (providers.gradleProperty('runeRelease').getOrElse('false') == 'true') {
+    def binary = tasks.named('jar').get().archiveFile.get().asFile
+    def devOutputs = sourceSets.main.output.files + sourceSets.client.output.files
+    tasks.named('runClientGameTest') {
+        dependsOn 'jar', 'gametestClasses'
+        def remaining = classpath.files - devOutputs
+        setClasspath(project.files(binary) + project.files(remaining))
+        systemProperty 'translex.lab.release', binary.absolutePath
+    }
+}
+sourceSets.gametest.java.setSrcDirs(['tests/runes/java'])
+sourceSets.gametest.resources.setSrcDirs(['tests/runes/resources'])
+def runDir = layout.projectDirectory.dir("build/rune-lab/" + UUID.randomUUID().toString())
+def run = loom.runs.getByName('clientGameTest')
+run.runDirectory.set(runDir)
+run.runDirectory.finalizeValue()
+tasks.named('runClientGameTest') {
+    systemProperty 'fabric.client.gametest.modid', 'translex_rune_lab'
+    def existingPack = providers.gradleProperty('runePack').orNull
+    if (existingPack) {
+        def pack = file(existingPack)
+        if (!pack.isFile()) throw new GradleException('The specified runePack file does not exist')
+        systemProperty 'translex.lab.runePack', pack.absolutePath
+    }
+    def gallery = providers.gradleProperty('runeGallery').orNull
+    if (gallery == 'studio') systemProperty 'translex.lab.designs', file('doc/rune-effects').absolutePath
+    for (String opt : ['runeTraceA', 'runeTraceB', 'runeTraceC', 'runeTraceD']) {
+        def trace = providers.gradleProperty(opt).orNull
+        if (trace != null) systemProperty 'translex.lab.' + opt, file(trace).absolutePath
+    }
+    def restart = providers.gradleProperty('runeRestart').orNull
+    if (restart) {
+        if (!(restart ==~ /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/)) {
+            throw new GradleException('Expected an isolated rune lab UUID')
+        }
+        systemProperty 'translex.lab.restart', 'true'
+    }
+    if (gallery) {
+        systemProperty 'translex.lab.gallery', gallery
+        systemProperty 'translex.lab.frames', providers.gradleProperty('runeFrames').getOrElse('6')
+    }
+    timeout = java.time.Duration.ofMinutes(gallery ? 25 : 5)
+    doFirst {
+        def cfg = runDir.file('config/translex/config.toml').asFile
+        if (!cfg.parentFile.mkdirs()) throw new GradleException('Expected a fresh rune lab directory')
+        // Keep the lab separate from a running game and other local test instances.
+        new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName('127.0.0.1')).withCloseable { socket ->
+            new File(cfg.parentFile, 'dev.json').setText('{"port":' + socket.localPort + '}', 'UTF-8')
+        }
+        cfg.setText('''apiKey = ""
+apiUrl = "http://127.0.0.1:1/unused"
+enableCachePersistence = false
+enablePeriodicSave = false
+enableEntityTranslation = false
+enableBossBarTranslation = false
+enableNpcTranslation = false
+enableScreenTranslation = false
+enableCloudMetadataSync = false
+enableCloudPresetPackages = false
+enableCloudNotices = false
+''', 'UTF-8')
+        if (restart) {
+            def folder = layout.projectDirectory.dir("build/rune-lab/" + restart + "/config/translex/rune-library")
+            def library = new File(cfg.parentFile, 'rune-library')
+            library.mkdirs()
+            // Only bring known, artificial fixtures from an earlier lab process into this isolated game.
+            ['saved.chest.冰翼.json', 'saved.helmet.金冠.json', 'saved.chest.准星.json', 'saved.chest.风步.json'].each { name ->
+                java.nio.file.Files.copy(folder.file(name).asFile.toPath(), new File(library, name).toPath())
+            }
+            // Reuse exactly what the earlier client wrote for the three synthetic items.
+            // Copying the full config would also import unrelated Web/connection settings.
+            def prior = new File(folder.asFile.parentFile, 'config.toml').readLines('UTF-8')
+            def otherFilter = prior.findAll { it ==~ /(?:hideOtherSkyBlockRunes|filterOtherRunesById) = true|hiddenOtherRunes = \["CROWNED","HEARTS"\]/ }
+            if (otherFilter.size() != 3) throw new GradleException('Expected the synthetic other-player filter from a completed test')
+            cfg.append(otherFilter.join('\n') + '\n', 'UTF-8')
+            def bindings = prior.findAll { it ==~ /(?:chest|helmet)_fea003f5-8004-413d-b775-0101(?:aaaabbbb|ccccdddd|11112222) = "[^"]+"/ }
+            if (bindings.size() != 3) throw new GradleException('Expected the three synthetic UUID bindings from a completed test')
+            cfg.append('[localRunes]\nchest = "harmony"\n[itemRunes]\n' + bindings.join('\n') + '\n', 'UTF-8')
+        }
+        println "Rune lab: " + runDir.asFile
+    }
+}

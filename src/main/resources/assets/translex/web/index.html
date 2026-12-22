@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-layout="side">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Translex Dashboard</title>
+    <!-- 样式 -->
+    <link rel="stylesheet" href="app.css?v=11">
+    <!-- Tailwind 运行时（本地，扫描 DOM 生成工具类） -->
+    <script src="lib/tailwind.js?v=7"></script>
+    <script>
+    try { if (window.tailwind) tailwind.config = { theme: { extend: { fontFamily: { mono: ['"JetBrains Mono"','"Fira Code"','Consolas','monospace'] } } } }; } catch(e) {}
+    </script>
+    <!-- Vue 3 + ApexCharts（本地） -->
+    <script src="lib/vue.global.prod.js?v=7"></script>
+    <script src="lib/apexcharts.min.js?v=7"></script>
+    <!-- 组件 + 应用逻辑（DOMContentLoaded 后挂载，确保 #app 已存在） -->
+    <script src="visuals.js?v=1"></script>
+    <script src="components.js?v=11"></script>
+    <script src="app.js?v=11"></script>
+</head>
+<body>
+
+<div id="app" v-cloak>
+
+    <header class="app-rail">
+        <div class="brand"><ui-icon name="mark"></ui-icon>Translex</div>
+        <nav class="main-nav" :aria-label="lang.subtitle">
+            <template v-for="tab in tabs" :key="tab.id">
+                <span v-if="tab.group" class="nav-label">{{ tab.group }}</span>
+                <button :data-page="tab.id" :aria-current="activeTab === tab.id ? 'page' : null"
+                        @click="activeTab = tab.id">
+                    <ui-icon :name="tab.icon"></ui-icon>{{ tab.label }}
+                    <i v-if="tab.id === 'config' && hasUnsavedChanges" class="dirty-dot" :title="lang.unsavedChanges"></i>
+                </button>
+            </template>
+        </nav>
+        <div class="connection" role="status">
+            <span><i :class="['status-dot', connected ? 'online' : 'offline']"></i>{{ connected ? lang.localOnline : lang.localOffline }}</span>
+            <button @click="activeTab = 'config'; configSubTab = 'api'" :title="lang.sectionApi">
+                <i :class="['status-dot', aiIndicator]"></i>{{ aiStatus }}
+            </button>
+        </div>
+        <pixel-landscape v-if="layout === 'side'" :dark="darkTheme"></pixel-landscape>
+    </header>
+
+    <main class="workspace">
+        <div class="page-toolbar">
+            <div class="page-title">
+                <h1>{{ pageTitle }}</h1>
+                <span v-if="hasUnsavedChanges" class="unsaved-badge">{{ lang.unsavedChanges }}</span>
+            </div>
+            <div class="display-tools">
+                <button @click="toggleLayout" class="layout-btn" :title="lang.switchLayout"
+                        :aria-label="lang.switchLayout + ' → ' + (layout === 'side' ? lang.layoutTop : lang.layoutSide)">
+                    <ui-icon :name="layout === 'side' ? 'sidebar' : 'topbar'"></ui-icon>
+                    <span>{{ layout === 'side' ? lang.layoutSide : lang.layoutTop }}</span>
+                </button>
+                <button @click="cycleTheme" class="theme-btn" :title="lang.themeHint" :aria-label="lang.themeHint">
+                    <ui-icon :name="themeIcon"></ui-icon>
+                </button>
+                <button @click="switchLanguage" class="language-btn" :title="lang.switchLangHint" :aria-label="lang.switchLangHint">
+                    <ui-icon name="language"></ui-icon>{{ currentLang === 'zh' ? '中' : 'EN' }}
+                </button>
+            </div>
+        </div>
+        <div v-if="showWelcome" class="welcome-banner">
+            <div>
+                <h2>{{ lang.welcomeTitle }}</h2>
+                <div v-html="lang.welcomeText"></div>
+            </div>
+            <button @click="showWelcome = false" class="btn btn-ghost">{{ lang.welcomeDismiss }}</button>
+        </div>
+
+        <!-- ===== Dashboard ===== -->
+        <section v-show="activeTab === 'dashboard'">
+            <div class="overview">
+                <div class="card-panel figures">
+                    <h2>{{ lang.session }}</h2>
+                    <stat-card icon="wave" :label="lang.aiRequests" :value="metrics.aiRequests"></stat-card>
+                    <stat-card icon="clock" :label="lang.avgLatency" :value="metrics.latencyHistory.length ? avgLatency : '—'" unit="ms"></stat-card>
+                    <stat-card icon="cache" :label="lang.cacheHits" :value="metrics.localHits"></stat-card>
+                    <stat-card icon="box" :label="lang.actualTokens" :value="metrics.hasActualTokenData ? formatTokens(metrics.totalActualTokens) : '—'"></stat-card>
+                </div>
+                <div class="card-panel trend">
+                    <div class="panel-heading">
+                        <h2>{{ lang.trend }}</h2>
+                        <div class="segment">
+                            <button @click="trendMode = 'latency'" :aria-pressed="trendMode === 'latency'">{{ lang.latency }}</button>
+                            <button @click="trendMode = 'tokens'" :aria-pressed="trendMode === 'tokens'">Token</button>
+                        </div>
+                    </div>
+                    <div class="trend-caption">
+                        <span>{{ trendMode === 'latency' ? lang.latencyTrend : lang.tokenCostTrend }}</span>
+                        <b v-if="trendSeries.length">{{ lang.lastRequest }} · {{ trendSeries[trendSeries.length - 1] }} {{ trendMode === 'latency' ? 'ms' : 'tok' }}</b>
+                    </div>
+                    <trend-chart v-if="activeTab === 'dashboard' && trendSeries.length"
+                                 :key="[trendMode, layout, darkTheme, currentLang].join('-')"
+                                 :values="trendSeries" :mode="trendMode" :layout="layout" :dark="darkTheme"
+                                 :label="trendMode === 'latency' ? lang.latency : lang.actualTokens"></trend-chart>
+                    <div v-else class="chart-empty"><ui-icon name="wave"></ui-icon>{{ trendMode === 'latency' ? lang.noSamples : lang.noUsage }}</div>
+                </div>
+                <div class="card-panel cache-share">
+                    <h2>{{ lang.inputCache }}</h2>
+                    <div ref="donutChartEl" class="cache-ring" :class="{empty:serverCacheRate === null}"
+                         :style="{'--rate': (serverCacheRate || 0) + '%'}">
+                        <div><strong>{{ serverCacheRate === null ? '—' : serverCacheRate + '%' }}</strong>{{ lang.rate }}</div>
+                    </div>
+                    <div class="cache-key" :title="lang.serverCachedInput"><span>{{ lang.hit }}</span><b>{{ serverCacheRate === null ? '—' : formatTokens(metrics.totalActualCachedPromptTokens) }}</b></div>
+                    <div class="cache-key" :title="lang.serverUncachedInput"><span>{{ lang.miss }}</span><b>{{ serverCacheRate === null ? '—' : formatTokens(serverUncachedInputTokens) }}</b></div>
+                </div>
+                <div class="card-panel diagnostics">
+                    <button class="diagnostic-toggle" @click="diagnosticsOpen = !diagnosticsOpen" :aria-expanded="diagnosticsOpen">
+                        <span><ui-icon name="cache"></ui-icon>{{ lang.cacheDiagnostics }}</span>
+                        <span>{{ diagnosticsOpen ? lang.collapse : lang.details }}<ui-icon name="chevron"></ui-icon></span>
+                    </button>
+                    <div class="cache-counts">
+                        <stat-card :label="lang.memoryEntries" :value="metrics.cacheDiagnostics.memoryEntries"></stat-card>
+                        <stat-card :label="lang.indexedEntries" :value="metrics.cacheDiagnostics.indexedEntries"></stat-card>
+                        <stat-card :label="lang.pendingEntries" :value="metrics.cacheDiagnostics.pendingEntries" :accent="metrics.cacheDiagnostics.pendingEntries ? 'warning' : ''"></stat-card>
+                    </div>
+                    <div v-show="diagnosticsOpen" class="diagnostic-body space-y-4">
+                        <div class="cache-counts">
+                            <stat-card :label="lang.localCacheWrites" :value="metrics.localCacheWrites"></stat-card>
+                            <stat-card :label="lang.est + ' · Token'" :value="formatTokens(metrics.totalEstimatedTokens)"></stat-card>
+                            <stat-card :label="lang.serverCacheRate" :value="serverCacheRate === null ? '—' : formatTokens(metrics.totalActualCachedPromptTokens) + ' / ' + formatTokens(metrics.totalCacheObservedPromptTokens)"></stat-card>
+                        </div>
+                        <p class="text-xs" style="color:var(--text-secondary)">{{ lang.cacheCountsHelp }}</p>
+                        <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+                            <stat-card :label="lang.l1ReadHits" :value="metrics.cacheDiagnostics.l1ReadHits" accent="success"></stat-card>
+                            <stat-card :label="lang.l2ReadHits" :value="metrics.cacheDiagnostics.l2ReadHits" accent="success"></stat-card>
+                            <stat-card :label="lang.physicalReadMisses" :value="metrics.cacheDiagnostics.physicalReadMisses" accent="warning"></stat-card>
+                            <stat-card :label="lang.shardWriteSuccesses" :value="metrics.cacheDiagnostics.shardWriteSuccesses" accent="success"></stat-card>
+                            <stat-card :label="lang.shardWriteFailures" :value="metrics.cacheDiagnostics.shardWriteFailures" accent="warning"></stat-card>
+                            <stat-card :label="lang.translationHttpSends" :value="metrics.cacheDiagnostics.translationHttpSends" accent="accent"></stat-card>
+                        </div>
+                        <div v-if="labelSendRows.length" class="space-y-2">
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                <div v-for="row in labelSendRows" :key="row.source"
+                                     class="flex flex-wrap items-center gap-3 text-xs rounded-lg border p-3" style="border-color:var(--border-color)">
+                                    <strong>{{ row.label }}</strong>
+                                    <span>{{ lang.labelRequests }} <b>{{ row.requests }}</b></span>
+                                    <span>{{ lang.labelTemplates }} <b>{{ row.templates }}</b></span>
+                                    <span>{{ lang.labelRetries }} <b>{{ row.retries }}</b></span>
+                                </div>
+                            </div>
+                            <p class="text-xs" style="color:var(--text-secondary)">{{ lang.labelSendHelp }}</p>
+                        </div>
+                        <details v-if="usageRows.length" class="rounded-lg border p-3 space-y-3" style="border-color:var(--border-color)">
+                            <summary class="cursor-pointer text-sm font-medium">{{ lang.usageDetails }}</summary>
+                            <div class="overflow-x-auto">
+                                <table class="w-full text-xs whitespace-nowrap text-right">
+                                    <thead style="color:var(--text-secondary)">
+                                    <tr>
+                                        <th class="text-left py-2 pr-3">{{ lang.cacheSource }}</th>
+                                        <th class="px-2">{{ lang.usageBatch }}</th><th class="px-2">{{ lang.labelTemplates }}</th>
+                                        <th class="px-2">{{ lang.usageFiltered }}</th><th class="px-2">{{ lang.usagePaused }}</th>
+                                        <th class="px-2">{{ lang.usageQueue }}</th><th class="px-2">{{ lang.usageInput }}</th>
+                                        <th class="pl-2">{{ lang.usageActual }}</th>
+                                    </tr>
+                                    </thead>
+                                    <tbody>
+                                    <tr v-for="row in usageRows" :key="row.source" class="border-t" style="border-color:var(--border-color)">
+                                        <th scope="row" class="text-left py-2 pr-3">{{ row.label }}</th>
+                                        <td class="px-2">{{ row.first }} / {{ row.retries }} / {{ row.supplements }}</td>
+                                        <td class="px-2">{{ row.templates }}</td>
+                                        <td class="px-2">{{ row.filtered }}</td><td class="px-2">{{ row.paused }}</td>
+                                        <td class="px-2">{{ row.queue }}</td><td class="px-2">{{ row.estimatedInput }}</td>
+                                        <td class="pl-2">{{ row.actual }}</td>
+                                    </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                            <p class="text-xs" style="color:var(--text-secondary)">{{ lang.usageExplain }}</p>
+                        </details>
+                        <div v-if="cacheDiagnosticRows.length" class="overflow-x-auto">
+                            <table class="w-full text-sm">
+                                <thead>
+                                    <tr class="text-left" style="color:var(--text-secondary)">
+                                        <th class="py-2 pr-4">{{ lang.cacheSource }}</th>
+                                        <th class="py-2 px-2">{{ lang.cacheValidHit }}</th>
+                                        <th class="py-2 px-2">{{ lang.cacheMigrated }}</th>
+                                        <th class="py-2 px-2">{{ lang.cacheRejected }}</th>
+                                        <th class="py-2 px-2">{{ lang.cacheMiss }}</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr v-for="row in cacheDiagnosticRows" :key="row.source" class="border-t" style="border-color:var(--border-color)">
+                                        <td class="py-2 pr-4 font-mono">{{ row.source }}</td>
+                                        <td class="py-2 px-2">{{ row.validHit }}</td>
+                                        <td class="py-2 px-2">{{ row.legacyMigrated }}</td>
+                                        <td class="py-2 px-2">{{ row.rejected }}</td>
+                                        <td class="py-2 px-2">{{ row.miss }}</td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="overview-foot">
+                <span v-if="metricsError" class="text-danger" role="alert">{{ lang.metricsError }}</span>
+                <span v-else>{{ lang.session }}</span>
+                <button @click="fetchMetrics" :disabled="metricsLoading"><ui-icon name="refresh"></ui-icon>{{ metricsLoading ? lang.loading : lang.refresh }}</button>
+            </div>
+        </section>
+
+        <!-- ===== Config ===== -->
+        <section v-show="activeTab === 'config'" class="config-page space-y-5" :inert="configLoading || configSaving">
+            <p v-if="configReadError" role="alert" style="color:var(--danger)">{{ lang.readError }}</p>
+            <div class="config-tabs">
+                <button v-for="sub in configSubTabs" :key="sub.id" :data-section-tab="sub.id" :aria-pressed="configSubTab === sub.id" @click="configSubTab = sub.id"
+                        :class="['tab-btn whitespace-nowrap', { active: configSubTab === sub.id }]">{{ sub.label }}</button>
+            </div>
+
+            <!-- API 连接 -->
+            <div v-show="configSubTab === 'api'" data-section="api" class="card-panel api-settings">
+                <div class="panel-heading">
+                    <h2>{{ lang.sectionApi }}</h2>
+                    <span class="ai-status"><i :class="['status-dot', aiIndicator]"></i>{{ aiStatus }}</span>
+                </div>
+                <div class="api-fields">
+                    <div>
+                        <label class="input-label" for="preset">{{ lang.presets }}</label>
+                        <div class="flex items-center gap-2">
+                            <select id="preset" v-model="selectedPreset" class="input-field flex-1">
+                                <option value="">{{ lang.presetCustom }}</option>
+                                <option v-for="p in config.presets" :key="p.name" :value="p.name">{{ p.name }} ({{ p.provider }})</option>
+                            </select>
+                            <button @click="applyPreset" class="btn btn-ghost" :disabled="!selectedPreset">{{ lang.presetApply }}</button>
+                            <button @click="deletePreset" class="btn btn-danger" :title="lang.presetDelete" :aria-label="lang.presetDelete" :disabled="!selectedPreset"><ui-icon name="trash"></ui-icon></button>
+                        </div>
+                    </div>
+                    <select-field :label="lang.provider" :desc="lang.providerDesc" v-model="config.provider" :options="providerOptions"></select-field>
+                    <label class="full-field">
+                        <span class="input-label">{{ lang.apiUrl }}</span>
+                        <input type="url" v-model="config.apiUrl" class="input-field font-mono" :placeholder="lang.apiUrlPlaceholder">
+                    </label>
+                    <label>
+                        <span class="input-label">{{ lang.model }}</span>
+                        <input id="model" type="text" v-model="config.model" class="input-field font-mono" :placeholder="lang.modelPlaceholder">
+                    </label>
+                    <div>
+                        <label for="api-key" class="input-label">{{ lang.apiKey }}</label>
+                        <api-key-input v-model="config.apiKey" :placeholder="lang.apiKeyPlaceholder" :hint="lang.apiKeyHint"></api-key-input>
+                    </div>
+                </div>
+                <details class="form-details">
+                    <summary>{{ lang.advanced }}</summary>
+                    <div class="space-y-4">
+                        <!-- Anthropic-only -->
+                        <div v-show="config.provider === 'anthropic'" class="space-y-3 pl-3" style="border-left:2px solid var(--accent)">
+                            <div>
+                                <label class="input-label">{{ lang.maxTokens }}</label>
+                                <input type="number" v-model.number="config.maxTokens" class="input-field w-32" min="1" max="200000" step="256">
+                                <div class="text-xs mt-1" style="color:var(--text-muted)">{{ lang.maxTokensDesc }}</div>
+                            </div>
+                            <div>
+                                <label class="input-label">{{ lang.anthropicVersion }}</label>
+                                <input type="text" v-model="config.anthropicVersion" class="input-field w-48" placeholder="2023-06-01">
+                                <div class="text-xs mt-1" style="color:var(--text-muted)">{{ lang.anthropicVersionDesc }}</div>
+                            </div>
+                        </div>
+
+                        <!-- 采样温度 + structured output（通用，跨供应商） -->
+                        <div class="grid grid-cols-2 gap-4">
+                            <div>
+                                <label class="input-label">{{ lang.temperature }}</label>
+                                <input type="number" v-model.number="config.temperature" class="input-field w-32" min="-1" max="2" step="0.1">
+                                <div class="text-xs mt-1" style="color:var(--text-muted)">{{ lang.temperatureDesc }}</div>
+                            </div>
+                            <toggle-row :label="lang.structuredOutput" :desc="lang.structuredOutputDesc" v-model="config.structuredOutput"></toggle-row>
+                        </div>
+                    </div>
+                </details>
+                <details class="form-details">
+                    <summary>{{ lang.presetSaveCurrent }}</summary>
+                    <div class="flex items-center gap-2">
+                        <input type="text" v-model="newPresetName" class="input-field flex-1" :placeholder="lang.presetNamePlaceholder">
+                        <button @click="savePreset" class="btn btn-ghost" :disabled="!newPresetName.trim()">{{ lang.presetSaveCurrent }}</button>
+                    </div>
+                    <p class="field-help">{{ lang.presetsDesc }}</p>
+                </details>
+                <div v-if="testResult" role="status" class="mt-3 p-3 rounded-lg text-sm" style="background:var(--bg-input)">
+                    <div :class="testResult.success ? 'test-result-ok' : 'test-result-fail'" class="font-semibold">
+                        {{ testResult.success ? lang.testResultOk : lang.testResultFail }}
+                        <span class="ml-2">{{ config.activePreset || config.provider }} · {{ config.model }}</span>
+                        <span v-if="testResult.httpCode" class="ml-2" style="color:var(--text-muted)">HTTP {{ testResult.httpCode }}</span>
+                        <span v-if="testResult.latencyMs" class="ml-2" style="color:var(--text-muted)">{{ lang.testLatency }} {{ testResult.latencyMs }}ms</span>
+                    </div>
+                    <div class="text-xs mt-1" style="color:var(--text-secondary)">{{ testResult.message }}</div>
+                    <pre v-if="testResult.sampleResponse" class="trace-pre text-xs mt-2 p-2 rounded font-mono" style="background:var(--bg-card);color:var(--text-muted)">{{ testResult.sampleResponse }}</pre>
+                </div>
+            </div>
+
+            <!-- 翻译行为 -->
+            <div v-show="configSubTab === 'behavior'" data-section="behavior" class="space-y-6">
+            <div class="card-panel p-6 space-y-4">
+                <div class="section-title">{{ lang.sectionBehavior }}</div>
+                <details class="text-sm space-y-3" :open="config.translationMode !== 'auto'">
+                    <summary class="cursor-pointer" style="color:var(--text-secondary)">{{ lang.advancedChatMode }}</summary>
+                    <select-field :label="lang.translationMode" :desc="lang.translationModeHint" v-model="config.translationMode" :options="translationModeOptions"></select-field>
+                </details>
+                <toggle-row :label="lang.webDebugMode" :desc="lang.webDebugModeDesc"
+                            v-model="config.webDebug" @update:model-value="setWebDebugMode"></toggle-row>
+                <select-field :label="lang.buttonStyle" v-model="config.buttonStyle" :options="buttonStyleOptions"></select-field>
+                <toggle-row :label="lang.enableTranslateButton" :desc="lang.enableTranslateButtonDesc" v-model="config.enableTranslateButton"></toggle-row>
+                <select-field :label="lang.outputMode" v-model="config.outputMode" :options="outputModeOptions"></select-field>
+                <select-field :label="lang.itemHints" v-model="config.itemHintMode" :options="itemHintOptions"></select-field>
+            </div>
+            <div class="card-panel p-6 space-y-4">
+                <div class="section-title">{{ lang.sources }}</div>
+                <toggle-row :label="lang.ravengardMode" :desc="lang.ravengardModeDesc" v-model="config.ravengardMode"></toggle-row>
+                <toggle-row :label="lang.enableScreenTranslation" :desc="lang.enableScreenTranslationDesc" v-model="config.enableScreenTranslation"></toggle-row>
+                <toggle-row :label="lang.enableEntityTranslation" :desc="lang.enableEntityTranslationDesc" v-model="config.enableEntityTranslation"></toggle-row>
+                <toggle-row :label="lang.enableBossBarTranslation" :desc="lang.enableBossBarTranslationDesc" v-model="config.enableBossBarTranslation"></toggle-row>
+                <toggle-row :label="lang.enableNpcTranslation" :desc="lang.enableNpcTranslationDesc" v-model="config.enableNpcTranslation"></toggle-row>
+            </div>
+            <div class="card-panel p-6 space-y-4">
+                <div class="section-title">{{ lang.cloud }}</div>
+                <toggle-row :label="lang.enableCloudMetadataSync" :desc="lang.enableCloudMetadataSyncDesc" v-model="config.enableCloudMetadataSync"></toggle-row>
+                <toggle-row :label="lang.enableCloudPresetPackages" :desc="lang.enableCloudPresetPackagesDesc" v-model="config.enableCloudPresetPackages"></toggle-row>
+                <toggle-row :label="lang.enableCloudNotices" :desc="lang.enableCloudNoticesDesc" v-model="config.enableCloudNotices"></toggle-row>
+                <div v-if="config.enableCloudNotices" class="bg-card-themed rounded-lg border p-4 space-y-2" style="border-color:var(--border-color)">
+                    <div class="flex items-center justify-between gap-3">
+                        <strong>{{ lang.cloudNoticesLatest }}: {{ cloudNotices.latestVersion || lang.cloudNoticesNone }}</strong>
+                        <button type="button" class="btn btn-ghost text-xs" @click="fetchCloudNotices">{{ lang.cloudNoticesRefresh }}</button>
+                    </div>
+                    <div v-if="cloudNotices.updatedAt" class="text-xs" style="color:var(--text-muted)">{{ lang.cloudNoticesUpdated }}: {{ cloudNotices.updatedAt }}</div>
+                    <div v-if="cloudNotices.changelogUrl || cloudNotices.downloadUrl" class="flex gap-3 text-xs">
+                        <a v-if="cloudNotices.changelogUrl" :href="cloudNotices.changelogUrl" target="_blank" rel="noopener noreferrer">{{ lang.cloudNoticesChangelog }}</a>
+                        <a v-if="cloudNotices.downloadUrl" :href="cloudNotices.downloadUrl" target="_blank" rel="noopener noreferrer">{{ lang.cloudNoticesDownload }}</a>
+                    </div>
+                    <div class="text-xs" style="color:var(--text-muted)">{{ lang.cloudNoticesState }}: {{ cloudNotices.state }}<span v-if="cloudNotices.lastSuccessAt"> · {{ lang.cloudNoticesLastSuccess }}: {{ cloudNotices.lastSuccessAt }}</span></div>
+                    <div v-if="cloudNotices.error" class="text-xs" style="color:var(--danger)">{{ cloudNotices.error }}</div>
+                    <div class="text-sm" style="color:var(--text-secondary)">{{ lang.cloudNoticesAnnouncements }}</div>
+                    <div v-if="!cloudNotices.announcements.length" class="text-xs" style="color:var(--text-muted)">{{ lang.cloudNoticesNone }}</div>
+                    <div v-for="notice in cloudNotices.announcements" :key="notice.id" class="rounded border p-2" style="border-color:var(--border-color)">
+                        <strong>{{ notice.title }}</strong>
+                        <div class="text-sm whitespace-pre-wrap">{{ notice.message }}</div>
+                    </div>
+                </div>
+                <div>
+                    <label class="input-label">{{ lang.enabledCloudPresetIds }}</label>
+                    <input type="text" v-model="config.enabledCloudPresetIdsText" class="input-field" placeholder="example-pack, another-pack">
+                    <div class="text-xs mt-1" style="color:var(--text-muted)">{{ lang.enabledCloudPresetIdsDesc }}</div>
+                    <div class="text-xs mt-1" style="color:var(--text-secondary)">{{ lang.availableCloudPresetIds }}: {{ availableCloudPresetIds.length ? availableCloudPresetIds.join(', ') : lang.availableCloudPresetIdsEmpty }}</div>
+                    <div class="text-xs mt-1" style="color:var(--text-secondary)">{{ lang.loadedCloudPresetIds }}: {{ loadedCloudPresetIds.length ? loadedCloudPresetIds.join(', ') : lang.loadedCloudPresetIdsEmpty }}</div>
+                </div>
+            </div>
+            <div class="card-panel p-6 space-y-4">
+                <div class="section-title">{{ lang.protocol }}</div>
+                <select-field :label="lang.styleProtocol" v-model="config.styleProtocol" :options="styleProtocolOptions"></select-field>
+                <toggle-row :label="lang.tspChecksum" :desc="lang.tspChecksumDesc" v-model="config.tspChecksum"></toggle-row>
+            </div>
+
+            <div class="card-panel p-6 space-y-4">
+                <div class="section-title">{{ lang.copySection }}</div>
+                <select-field :label="lang.copyTrigger" v-model="config.chatCopyTrigger" :options="chatCopyOptions"></select-field>
+                <toggle-row :label="lang.copyKeepName" :desc="lang.copyNameDesc" v-model="config.chatCopyKeepName"></toggle-row>
+                <toggle-row :label="lang.copyKeepCount" :desc="lang.copyCountDesc" v-model="config.chatCopyKeepCount"></toggle-row>
+                <toggle-row :label="lang.copyKeepButton" :desc="lang.copyButtonDesc" v-model="config.chatCopyKeepButton"></toggle-row>
+                <div class="rounded-lg border p-4" style="border-color:var(--border-color)">
+                    <div class="input-label">{{ lang.copyPreviewLabel }}</div>
+                    <div class="font-mono text-sm mt-1">{{ copyPreview }}</div>
+                </div>
+            </div>
+
+            <!-- 语言与提示词 -->
+            <div class="card-panel p-6 space-y-4">
+                <div class="section-title">{{ lang.sectionLangPrompt }}</div>
+                <div>
+                    <label class="input-label">{{ lang.targetLanguage }}</label>
+                    <select v-if="config.targetLanguageMode === 'preset'" v-model="config.targetLanguage" class="input-field">
+                        <option v-for="l in presetLanguages" :key="l" :value="l">{{ l }}</option>
+                    </select>
+                    <input v-else type="text" v-model="config.targetLanguage" class="input-field" :placeholder="lang.targetLanguageCustomPlaceholder">
+                    <label class="flex items-center gap-1.5 mt-1.5 text-xs cursor-pointer" style="color:var(--text-secondary)">
+                        <input type="checkbox" :checked="config.targetLanguageMode === 'custom'"
+                               @change="config.targetLanguageMode = $event.target.checked ? 'custom' : 'preset'">
+                        {{ lang.targetLanguageModeToggle }}
+                    </label>
+                </div>
+                <select-field :label="lang.properNounMode" v-model="config.properNounMode" :options="properNounOptions"></select-field>
+                <div>
+                    <label class="input-label">{{ lang.userChatPrompt }}</label>
+                    <textarea v-model="config.userChatPrompt" class="input-field" rows="2" :placeholder="lang.userChatPromptPlaceholder" style="resize:vertical;min-height:48px"></textarea>
+                </div>
+                <div>
+                    <label class="input-label">{{ lang.userItemPrompt }}</label>
+                    <textarea v-model="config.userItemPrompt" class="input-field" rows="2" :placeholder="lang.userItemPromptPlaceholder" style="resize:vertical;min-height:48px"></textarea>
+                </div>
+            </div>
+            </div>
+
+            <div v-show="configSubTab === 'runes'" data-section="runes" class="space-y-6">
+                <div class="card-panel p-6 space-y-4">
+                    <div class="section-title">{{ lang.runeFilter }}</div>
+                    <h3 class="rune-filter-title">{{ lang.hideOwnSkyBlockRunes }}</h3>
+                    <div class="rune-picks rune-scope" role="group" :aria-label="lang.hideOwnSkyBlockRunes">
+                        <button type="button" :aria-pressed="ownRuneMode()==='original'" @click="setOwnRuneMode('original')">{{ lang.runeOriginal }}</button>
+                        <button type="button" :aria-pressed="ownRuneMode()==='bound'" @click="setOwnRuneMode('bound')">{{ lang.runeBound }}</button>
+                        <button type="button" :aria-pressed="ownRuneMode()==='all'" @click="setOwnRuneMode('all')">{{ lang.runeAll }}</button>
+                    </div>
+                    <p class="text-xs leading-relaxed" style="color:var(--text-muted)">{{ lang.hideOwnSkyBlockRunesDesc }}</p>
+                    <h3 class="rune-filter-title">{{ lang.hideOtherSkyBlockRunes }}</h3>
+                    <div class="rune-picks rune-filter-modes" role="group" :aria-label="lang.hideOtherSkyBlockRunes">
+                        <button type="button" :aria-pressed="otherRuneMode()==='show'" @click="setOtherRuneMode('show')">{{ lang.otherRuneShow }}</button>
+                        <button type="button" :aria-pressed="otherRuneMode()==='selected'" @click="setOtherRuneMode('selected')">{{ lang.otherRuneSelected }} ({{ config.hiddenOtherRunes.length }})</button>
+                        <button type="button" :aria-pressed="otherRuneMode()==='all'" @click="setOtherRuneMode('all')">{{ lang.otherRuneAll }}</button>
+                    </div>
+                    <p class="text-xs leading-relaxed" style="color:var(--text-muted)">{{ lang.hideOtherSkyBlockRunesDesc }}</p>
+                    <div v-if="otherRuneMode()==='selected'" class="rune-stacks">
+                        <div class="rune-picks rune-filter-actions">
+                            <input type="search" class="input-field" v-model.trim="otherRuneQuery" :aria-label="lang.otherRuneSearch" :placeholder="lang.otherRuneSearch" maxlength="64">
+                            <button type="button" :aria-pressed="otherRuneReview" :disabled="!config.hiddenOtherRunes.length" @click="otherRuneReview=!otherRuneReview">{{ lang.otherRuneReview }}</button>
+                            <button type="button" @click="selectOtherRunes(otherRuneIds, true)">{{ lang.otherRuneSelectAll }}</button>
+                            <button type="button" :disabled="!config.hiddenOtherRunes.length" @click="selectOtherRunes(config.hiddenOtherRunes, false)">{{ lang.otherRuneClear }}</button>
+                        </div>
+                        <p class="rune-filter-summary" aria-live="polite">{{ config.hiddenOtherRunes.length ? lang.otherRuneCount + ' ' + config.hiddenOtherRunes.length : lang.otherRuneNone }}</p>
+                        <p v-if="!otherRuneGroups.length" class="rune-filter-summary">{{ lang.otherRuneEmpty }}</p>
+                        <details v-for="part in otherRuneGroups" :key="part.key + (otherRuneQuery || otherRuneReview ? '-match' : '')" class="rune-stack"
+                                 :open="!!otherRuneQuery || otherRuneReview || part.key==='missing'">
+                            <summary>
+                                <b>{{ part[currentLang] }}</b>
+                                <span>{{ part.selected.map(c => c[currentLang]).join(' · ') }}</span>
+                                <small>{{ part.selected.length }} / {{ part.choices.length }}</small>
+                            </summary>
+                            <div class="rune-picks">
+                                <button type="button" class="rune-group-action" @click="toggleOtherRuneGroup(part)">{{ part.selected.length === part.choices.length ? lang.otherRuneUnselect : lang.otherRuneGroup }}</button>
+                                <button v-for="choice in part.choices" :key="choice.value" type="button" :title="choice.en + ' · ' + choice.value"
+                                        :aria-pressed="config.hiddenOtherRunes.includes(choice.value)"
+                                        @click="selectOtherRunes([choice.value], !config.hiddenOtherRunes.includes(choice.value))">{{ choice[currentLang] }}</button>
+                            </div>
+                        </details>
+                    </div>
+                </div>
+                <div class="card-panel p-6 space-y-4">
+                    <div class="section-title">{{ lang.localRuneTitle }}</div>
+                    <p class="text-xs" style="color:var(--text-muted)">{{ lang.localRuneDesc }}</p>
+                    <div class="rune-picks rune-scope">
+                        <button type="button" :aria-pressed="!runeDefaults" @click="runeDefaults = false">{{ lang.runeByItem }}</button>
+                        <button type="button" :aria-pressed="runeDefaults" @click="runeDefaults = true">{{ lang.runeDefault }}</button>
+                        <button type="button" @click="reloadConfig" :disabled="configLoading || configSaving">{{ lang.runeReload }}</button>
+                    </div>
+                    <p class="text-xs leading-relaxed" style="color:var(--text-muted)">{{ runeDefaults ? lang.runeDefaultHint : lang.runeActions }}</p>
+                    <div class="rune-stacks">
+                        <details v-for="part in runeOptions" :key="part.key + (runeDefaults ? '-default' : runeItemKey(part.key))" class="rune-stack">
+                            <summary><b>{{ part[currentLang] }} ({{ part.choices.length - 1 }})</b>
+                                <span><strong v-if="!runeDefaults" :class="{'rune-missing':!runeItemKey(part.key)}">{{ runeItemTitle(part.key) }}</strong>
+                                    <template v-if="runeDefaults || runeItemKey(part.key)">{{ runeSummary(part) || part.choices[0][currentLang] }}</template>
+                                </span>
+                                <small v-if="runeDefaults || runeItemKey(part.key)">{{ runeLayers(part.key).length }} / {{ runeLayerLimit }}</small>
+                            </summary>
+                            <div class="rune-picks rune-binding" v-if="!runeDefaults && runeItemKey(part.key)">
+                                <span>{{ runeBinding(part.key) === null ? lang.runeInherit : lang.runePinned }}</span>
+                                <button type="button" v-if="runeBinding(part.key) !== null" @click="editRuneBinding(part.key, null)">{{ lang.runeUnbind }}</button>
+                                <button type="button" v-else @click="editRuneBinding(part.key, config.localRunes[part.key] || 'off')">{{ lang.runePin }}</button>
+                                <span class="rune-real" v-if="runeEquipment[part.key].runed">{{ originalRuneText(part) }}</span>
+                            </div>
+                            <div class="rune-picks" v-if="runeDefaults || runeItemKey(part.key)">
+                                <button type="button" v-for="choice in part.choices" :key="choice.value"
+                                        :aria-pressed="choice.value === 'off' ? !runeLayers(part.key).length : runeLayers(part.key).includes(choice.value)"
+                                        :disabled="choice.value !== 'off' && !runeLayers(part.key).includes(choice.value) && runeLayers(part.key).length >= runeLayerLimit"
+                                        :title="choice.en" @click="toggleRuneLayer(part.key, choice.value)">{{ choice[currentLang] }}</button>
+                            </div>
+                        </details>
+                    </div>
+                </div>
+                <div class="card-panel p-6 space-y-4">
+                    <div class="section-title">{{ lang.runeCapture }}</div>
+                    <p class="text-xs leading-relaxed" style="color:var(--text-muted)">{{ lang.runeCaptureHelp }}</p>
+                    <div class="rune-examples">
+                        <span>{{ lang.runeByItem }}</span><code>/translex runes local chest snowrider</code>
+                        <span>{{ lang.runeWardrobe }}</span><code>/translex runes wardrobe</code>
+                        <span>{{ lang.hideOtherSkyBlockRunes }}</span><code>/translex runes others</code>
+                        <span>{{ lang.runeMotion }}</span><code>/translex runes replay motion</code>
+                        <span>{{ lang.runeSelf }}</span><code>/translex runes capture self chest {{ currentLang === 'zh' ? '冰翼' : 'Frost' }}</code>
+                        <span>{{ lang.runeOther }}</span><code>/translex runes capture others chest {{ currentLang === 'zh' ? '冰翼' : 'Frost' }}</code>
+                        <span>{{ lang.runeTarget }}</span><code>/translex runes capture target chest {{ currentLang === 'zh' ? '冰翼' : 'Frost' }}</code>
+                        <span>{{ lang.runeLobby }}</span><code>/translex runes capture lobby target chest {{ currentLang === 'zh' ? '冰翼' : 'Frost' }}</code>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 缓存 -->
+            <div v-show="configSubTab === 'cache'" data-section="cache" class="card-panel p-6 space-y-4">
+                <div class="section-title">{{ lang.sectionCache }}</div>
+                <toggle-row :label="lang.enableCachePersistence" :desc="lang.enableCachePersistenceDesc" v-model="config.enableCachePersistence"></toggle-row>
+                <p v-if="!config.enableCachePersistence && metrics.cacheDiagnostics.pendingEntries > 0"
+                   class="text-xs" style="color:var(--warning)" role="status">
+                    {{ metrics.cacheDiagnostics.pendingEntries }} {{ lang.pendingSaveWarning }}
+                </p>
+                <toggle-row :label="lang.enablePeriodicSave" :desc="lang.enablePeriodicSaveDesc" v-model="config.enablePeriodicSave"></toggle-row>
+                <toggle-row :label="lang.enableConfigShortcut" :desc="lang.enableConfigShortcutDesc" v-model="config.enableConfigShortcut"></toggle-row>
+                <div v-show="config.enablePeriodicSave">
+                    <label class="input-label">{{ lang.periodicSaveInterval }}</label>
+                    <input type="number" v-model.number="config.periodicSaveInterval" class="input-field w-32" min="1200" max="240000" step="1200">
+                    <div class="text-xs mt-1" style="color:var(--text-muted)">{{ lang.periodicSaveIntervalDesc }}</div>
+                </div>
+                <div>
+                    <label class="input-label">{{ lang.cacheMaxEntries }}</label>
+                    <input type="number" v-model.number="config.cacheMaxEntries" class="input-field w-32" min="1" max="1000000" step="1">
+                    <div class="text-xs mt-1" style="color:var(--text-muted)">{{ lang.cacheMaxEntriesDesc }}</div>
+                </div>
+                <div>
+                    <label for="background-budget" class="input-label">{{ lang.backgroundBudget }}</label>
+                    <input id="background-budget" type="number" v-model.number="config.backgroundInputTokensPerMinute" class="input-field w-32" min="0" max="2147483647" step="1">
+                    <div class="text-xs mt-1" style="color:var(--text-muted)">{{ lang.backgroundBudgetHelp }}</div>
+                </div>
+            </div>
+
+            <!-- 聊天折叠 -->
+            <div v-show="configSubTab === 'compact'" data-section="compact" class="card-panel p-6 space-y-4">
+                <div class="section-title">{{ lang.sectionCompact }}</div>
+                <toggle-row :label="lang.enableChatCompact" :desc="lang.enableChatCompactDesc" v-model="config.enableChatCompact"></toggle-row>
+                <div v-show="config.enableChatCompact" class="grid grid-cols-2 gap-4">
+                    <div>
+                        <label class="input-label">{{ lang.compactTimeSeconds }}</label>
+                        <input type="number" v-model.number="config.compactTimeSeconds" class="input-field" min="0" step="1">
+                    </div>
+                    <select-field :label="lang.compactColorCode" v-model="config.compactColorCode" :options="compactColorOptions"></select-field>
+                </div>
+            </div>
+
+            <!-- ShaftComm uses the same groups, copy and limits as the native editor. -->
+            <div v-if="configSubTab === 'shaft' && config.shaft && shaftSection" data-section="shaft" class="space-y-4">
+                <div class="card-panel p-6 space-y-4">
+                    <div role="note" class="rounded-lg border p-3 text-sm font-semibold"
+                         style="color:var(--danger); border-color:var(--danger)">{{ shaftText.warning }}</div>
+                    <toggle-row :label="shaftText['field.enabled']" :desc="shaftText['help.enabled']"
+                                v-model="config.shaft.enabled"></toggle-row>
+                    <p v-if="!config.shaft.enabled" class="text-sm" style="color:var(--text-secondary)">{{ shaftText.off }}</p>
+                    <div class="config-tabs shaft-tabs">
+                        <button v-for="group in shaftSchema.groups" :key="group.id" @click="shaftGroupId = group.id"
+                                :class="['tab-btn whitespace-nowrap', {active:shaftGroupId === group.id}]">
+                            {{ shaftText['group.'+group.id] }}
+                        </button>
+                    </div>
+                    <toggle-row v-for="id in shaftSection.features" :key="id" :label="shaftText['field.'+id]"
+                                :desc="shaftText['help.'+id]" :model-value="config.shaft.features.includes(id)"
+                                @update:model-value="setShaftFeature(id, $event)"></toggle-row>
+                </div>
+                <div v-if="shaftSection.fields.length" class="card-panel p-6 grid grid-cols-1 md:grid-cols-2 gap-5">
+                    <label v-for="field in shaftSection.fields" :key="field.id"
+                           :class="['block space-y-1', {'md:col-span-2':field.max > 160 && field.min < 0}]">
+                        <span class="input-label">{{ shaftText['field.'+field.id] }}</span>
+                        <select v-if="field.choices.length" v-model="config.shaft[field.id]" class="input-field">
+                            <option v-for="value in field.choices" :key="value" :value="value">{{ value }}</option>
+                        </select>
+                        <input v-else-if="field.min >= 0" type="number" step="1" class="input-field"
+                               v-model.number="config.shaft[field.id]" :min="field.min" :max="field.max">
+                        <input v-else type="text" class="input-field" v-model="config.shaft[field.id]"
+                               :maxlength="field.max" :placeholder="shaftText['hint.'+field.id] || ''">
+                        <span class="block text-xs" style="color:var(--text-secondary)">
+                            {{ shaftText['help.'+field.id] }}
+                            <span v-if="field.min >= 0">({{ field.min }} – {{ field.max }})</span>
+                        </span>
+                    </label>
+                </div>
+            </div>
+
+            <p v-else-if="configSubTab === 'shaft' && !configLoading" role="status" class="card-panel p-6">{{ lang.shaftUnavailable }}</p>
+
+            <!-- Both layouts share these controls and the same draft. -->
+            <div class="config-actions">
+                <div class="action-feedback">
+                    <p v-if="configConflict" role="alert" class="text-danger">{{ lang.editConflict }}</p>
+                    <p v-else-if="hasUnsavedChanges" class="text-warning">{{ lang.unsavedChanges }}</p>
+                    <span v-if="configSubTab === 'api'">{{ lang.testHint }}</span>
+                </div>
+                <div class="action-buttons">
+                    <button @click="reloadConfig" class="btn btn-quiet" :disabled="configLoading || configSaving">{{ lang.reloadConfig }}</button>
+                    <button @click="testConnection" v-if="configSubTab === 'api'" class="btn btn-ghost test-btn" :title="lang.testHint"
+                                :disabled="testing || configLoading || configSaving || !configVersions || (config.clearApiKey && !config.apiKey.trim())">
+                            <span v-if="testing" class="inline-block w-3 h-3 border-2 rounded-full animate-spin" style="border-color:var(--text-muted);border-top-color:transparent"></span>
+                            <ui-icon v-else name="plug"></ui-icon>{{ testing ? lang.testing : lang.testConnection }}
+                        </button>
+                    <save-button :loading="configSaving" :disabled="configSaving || configLoading || configReadError || !configVersions || !hasUnsavedChanges" :loading-text="lang.saving" :text="lang.saveConfig" @click="saveConfig"></save-button>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===== Network ===== -->
+        <section v-show="activeTab === 'network'" class="space-y-3">
+            <trace-accordion :empty-text="lang.noTraces" :traces="traces" :debug="config.webDebug" @toggle="toggleTrace"></trace-accordion>
+        </section>
+
+        <!-- ===== Debug ===== -->
+        <section v-show="activeTab === 'debug'" class="space-y-4">
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                <div v-for="(s,i) in debugStatusCards" :key="i" class="card-panel p-3 text-center">
+                    <div class="text-xs" style="color:var(--text-muted)">{{ s.label }}</div>
+                    <div class="text-sm font-semibold truncate" :title="s.title||''" :style="{ color: s.color ? 'var(--'+s.color+')' : 'var(--text-primary)' }">{{ s.value }}</div>
+                </div>
+            </div>
+            <!-- TSP v1.1 Recovery Stats -->
+            <div v-if="recoveryStats.parseCount > 0" class="card-panel p-4">
+                <div class="text-sm font-semibold mb-2">TSP v1.1 Recovery</div>
+                <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-center">
+                    <div><div class="text-xs" style="color:var(--text-muted)">Paragraphs</div><div class="font-semibold">{{ recoveryStats.parseCount }}</div></div>
+                    <div><div class="text-xs" style="color:var(--text-muted)">Normal</div><div class="font-semibold" style="color:var(--success)">{{ recoveryStats.perfectParses }}</div></div>
+                    <div><div class="text-xs" style="color:var(--text-muted)">Repaired (L2)</div><div class="font-semibold" style="color:var(--accent)">{{ recoveryStats.tokenRepaired }}</div></div>
+                    <div><div class="text-xs" style="color:var(--text-muted)">Fallback (L3)</div><div class="font-semibold" style="color:var(--danger)">{{ recoveryStats.failedParses }}</div></div>
+                    <div><div class="text-xs" style="color:var(--text-muted)">Ambiguous</div><div class="font-semibold">{{ recoveryStats.tokenAmbiguous }}</div></div>
+                    <div><div class="text-xs" style="color:var(--text-muted)">Invalid</div><div class="font-semibold">{{ recoveryStats.tokenInvalid }}</div></div>
+                    <div><div class="text-xs" style="color:var(--text-muted)">Health</div><div class="font-semibold">{{ recoveryStats.healthScore ? recoveryStats.healthScore.toFixed(2) + '%' : '-' }}</div></div>
+                </div>
+            </div>
+            <console-panel :clear-label="lang.clear" :lines="filteredConsoleLines" v-model:level-filter="consoleLevelFilter"
+                           :empty-text="consoleLevelFilter==='all' ? lang.consolePlaceholder : lang.debugNoMatch"
+                           :live-label="lang.liveConsole" @clear="clearConsole"></console-panel>
+        </section>
+
+        <!-- ===== Spam ===== -->
+        <section v-show="activeTab === 'spam'" class="space-y-6">
+            <div class="card-panel p-5">
+                <toggle-row :label="lang.spamEnable" :desc="lang.spamEnableDesc" v-model="spamEnabled"></toggle-row>
+            </div>
+            <div class="card-panel p-5 space-y-4">
+                <div class="flex items-center justify-between">
+                    <div class="section-title m-0 p-0" style="border:0">{{ lang.spamFilters }} ({{ spamFilters.length }})</div>
+                    <button @click="addSpamFilter" class="btn btn-ghost text-xs !py-1.5 !px-3">+ {{ lang.spamAdd }}</button>
+                </div>
+                <div v-if="spamFilters.length === 0" class="text-center py-12 text-sm" style="color:var(--text-muted)">{{ lang.spamEmpty }}</div>
+                <filter-row v-for="(f,i) in spamFilters" :key="i" v-model="spamFilters[i]" :placeholders="spamRowPlaceholders()" @remove="removeSpamFilter(i)"></filter-row>
+            </div>
+            <div class="flex items-center gap-3">
+                <save-button :loading="spamSaving" :loading-text="lang.saving" :text="lang.spamSave" @click="saveSpamFilters"></save-button>
+                <button @click="loadSpamFilters" class="btn btn-ghost" :disabled="spamLoading">{{ lang.spamReload }}</button>
+            </div>
+            <div class="card-panel p-5">
+                <div class="section-title">{{ lang.spamRefTitle }}</div>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+                    <div class="space-y-1"><span class="font-medium">Normal</span><p class="text-xs" style="color:var(--text-muted)">{{ lang.spamRefNormal }}</p></div>
+                    <div class="space-y-1"><span class="font-medium" style="color:var(--danger)">Hidden</span><p class="text-xs" style="color:var(--text-muted)">{{ lang.spamRefHidden }}</p></div>
+                    <div class="space-y-1"><span class="font-medium" style="color:var(--accent)">Separate</span><p class="text-xs" style="color:var(--text-muted)">{{ lang.spamRefSeparate }}</p></div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Toast -->
+    <div class="toast-wrap" aria-live="polite">
+        <div v-for="t in toasts" :key="t.id" :class="'toast-item toast-' + t.type">{{ t.message }}</div>
+    </div>
+
+</div>
+
+</body>
+</html>
