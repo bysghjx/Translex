@@ -1,0 +1,34 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "top.iencand.translex.client.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "ChatHudMixin",
+    "GuiHudRenderMixin",
+    "HandledScreenAccessor",
+    "BookViewScreenAccessor",
+    "BossHealthOverlayMixin",
+    "EntityRendererMixin",
+    "RunePacketMixin",
+    "RuneFootstepMixin",
+    "RuneShortbowMixin",
+    "RuneReleaseMixin",
+    "RuneDisplayMixin",
+    "RuneLightningMixin",
+    "RuneGuiAccessor",
+    "RuneParticleFactory",
+    "OrderedTextTooltipComponentAccessor",
+    "ScreenTooltipMixin",
+    "ContainerTooltipFeedbackMixin",
+    "DrawContextTooltipMixin",
+    "ScreenTextRenderMixin",
+    "EditBoxRenderMixin",
+    "MultiLineEditBoxRenderMixin",
+    "SignEditScreenRenderMixin",
+    "ActiveTextCollectorMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
